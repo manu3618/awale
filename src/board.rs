@@ -1,12 +1,23 @@
 use std::fmt;
 
-#[derive(Default, Clone, Debug)]
-enum Strategy {
-    #[default]
+use clap::ValueEnum;
+
+#[derive(Default, Clone, Debug, ValueEnum)]
+pub(crate) enum Strategy {
     /// first available move
     First,
+    #[default]
     /// a move that maximize the capture for only one turn
     One,
+}
+
+impl fmt::Display for Strategy {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Strategy::First => write!(f, "first"),
+            Strategy::One => write!(f, "one"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -53,7 +64,7 @@ impl fmt::Display for Board {
     }
 }
 
-struct IllegalMove;
+pub(crate) struct IllegalMove;
 
 impl Board {
     /// New board with init_value in each space.
@@ -117,11 +128,11 @@ impl Board {
         }
     }
 
-    fn sow(&mut self, player: usize, space: usize) -> Result<(), IllegalMove> {
+    pub(crate) fn sow(&mut self, player: usize, space: usize) -> Result<(), IllegalMove> {
         let mut next_spaces = vec![(player, space)];
         let to_sow = match self.get(player, space) {
+            None | Some(0) => return Err(IllegalMove),
             Some(c) => c,
-            None => return Err(IllegalMove),
         };
 
         for _ in 0..2 * to_sow {
@@ -176,14 +187,11 @@ impl Board {
         Ok(result)
     }
 
-    /// play a move for player player
-    fn autoplay(&mut self, player: usize, strategy: Strategy) {
+    /// get a move for player player
+    pub(crate) fn autoplay(&mut self, player: usize, strategy: Strategy) -> (usize, usize) {
         match strategy {
-            Strategy::First => {
-                let m = self.auto_first(player);
-                let _ = self.sow(m.0, m.1);
-            }
-            Strategy::One => todo!(),
+            Strategy::First => self.auto_first(player),
+            Strategy::One => self.auto_one(player),
         }
     }
 
@@ -199,15 +207,19 @@ impl Board {
 
     fn auto_one(&self, player: usize) -> (usize, usize) {
         let scores: Vec<(usize, u32)> = (0..self.player0.len())
-            .map(|s| {
+            .filter_map(|s| {
                 let mut b = self.clone();
-                let _ = b.sow(player, s);
-                if player == 0 {
-                    (s, b.capture0)
-                } else if player == 1 {
-                    (s, b.capture1)
-                } else {
-                    unreachable!()
+                match b.sow(player, s) {
+                    Ok(_) => {
+                        if player == 0 {
+                            Some((s, b.capture0))
+                        } else if player == 1 {
+                            Some((s, b.capture1))
+                        } else {
+                            unreachable!()
+                        }
+                    }
+                    Err(_) => None,
                 }
             })
             .collect();
@@ -224,9 +236,40 @@ impl Board {
     // * nourishment rule: A player must play so that the adversary is able to play again after
     // * all seeds: if a move capture all seeds from adversary, then no seeds are taken (yet, seeds
     // are sowed)
-    // * end of game:
-    //      - 25 seeds captured
-    //      - no valid move for the active player (the other one gain all remaining seeds)
+
+    pub(crate) fn is_finished(&mut self, active_player: usize) -> bool {
+        if self.capture0.max(self.capture1) >= 25 {
+            return true;
+        }
+        let validity = (0..self.player0.len()).any(|x| {
+            let mut b = self.clone();
+            match b.sow(active_player, x) {
+                Ok(_) => true,
+                Err(_) => false,
+            }
+        });
+        if !validity {
+            self.last_move(active_player)
+        }
+        !validity
+    }
+
+    /// if there is no valid move for the active player and this triggered the end of the gale,
+    /// the other player gain all remaining seeds
+    fn last_move(&mut self, active_player: usize) {
+        let captures = (0..self.player0.len())
+            .map(|x| {
+                let c = self.get(active_player, x).unwrap();
+                let _ = self.set(active_player, x, 0);
+                c
+            })
+            .sum::<u32>();
+        match active_player {
+            0 => self.capture1 += captures,
+            1 => self.capture0 += captures,
+            _ => unreachable!(),
+        }
+    }
 }
 
 #[cfg(test)]
