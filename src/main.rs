@@ -78,7 +78,7 @@ fn main() {
             };
             println!("playing {}", next_move);
 
-            if b.sow(player, next_move).is_ok() {
+            if b.play(player, next_move).is_ok() {
                 break;
             } else {
                 println!("invalid move");

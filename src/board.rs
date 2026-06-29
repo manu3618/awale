@@ -64,6 +64,7 @@ impl fmt::Display for Board {
     }
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct IllegalMove;
 
 impl Board {
@@ -128,7 +129,58 @@ impl Board {
         }
     }
 
-    pub(crate) fn sow(&mut self, player: usize, space: usize) -> Result<(), IllegalMove> {
+    pub(crate) fn play(
+        &mut self,
+        player: usize,
+        space: usize,
+    ) -> Result<(usize, usize), IllegalMove> {
+        let final_position = if self.is_valid_move(player, space) {
+            self.sow(player, space).unwrap()
+        } else {
+            return Err(IllegalMove);
+        };
+
+        let mut b = self.clone();
+        match b.get_seeds(player, final_position) {
+            Ok(0) => match player {
+                // nourishement rule
+                0 => {
+                    if b.player1.into_iter().sum::<u32>() == 0 {
+                        return Err(IllegalMove);
+                    }
+                }
+                1 => {
+                    if b.player0.into_iter().sum::<u32>() == 0 {
+                        return Err(IllegalMove);
+                    }
+                }
+                _ => unreachable!(),
+            },
+            Ok(_) => match player {
+                0 => {
+                    if b.player1.into_iter().sum::<u32>() == 0 {
+                        // Don't starve adversary, sow but don't collect
+                        return Ok(final_position);
+                    }
+                }
+                1 => {
+                    if b.player0.into_iter().sum::<u32>() == 0 {
+                        // Don't starve adversary, sow but don't collect
+                        return Ok(final_position);
+                    }
+                }
+                _ => unreachable!(),
+            },
+            Err(_) => return Err(IllegalMove),
+        }
+
+        let _ = self.get_seeds(player, final_position);
+        Ok(final_position)
+    }
+
+    /// Sow
+    /// return the final position
+    fn sow(&mut self, player: usize, space: usize) -> Result<(usize, usize), IllegalMove> {
         let mut next_spaces = vec![(player, space)];
         let to_sow = match self.get(player, space) {
             None | Some(0) => return Err(IllegalMove),
@@ -155,8 +207,7 @@ impl Board {
             self.set(*p, *s, self.get(*p, *s).unwrap() + 1)?;
             last_space = (*p, *s);
         }
-        let _ = self.get_seeds(player, last_space);
-        Ok(())
+        Ok(last_space)
     }
 
     /// get seeds if player `player` ends its turn at space `space`.
@@ -232,10 +283,28 @@ impl Board {
         (player, s)
     }
 
-    // TODO:
-    // * nourishment rule: A player must play so that the adversary is able to play again after
-    // * all seeds: if a move capture all seeds from adversary, then no seeds are taken (yet, seeds
-    // are sowed)
+    /// Check some validity rules
+    fn is_valid_move(&self, player: usize, space: usize) -> bool {
+        match self.get(player, space) {
+            None | Some(0) => return false,
+            Some(_) => {}
+        }
+
+        let mut b = self.clone();
+        match b.sow(player, space) {
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+
+        // nourrishment rule implemented in method `play()`
+        // match player {
+        //     0 => b.player1.into_iter().sum::<u32>() > 0,
+        //     1 => b.player0.into_iter().sum::<u32>() > 0,
+        //     _ => unreachable!()
+        // }
+
+        true
+    }
 
     pub(crate) fn is_finished(&mut self, active_player: usize) -> bool {
         if self.capture0.max(self.capture1) >= 25 {
